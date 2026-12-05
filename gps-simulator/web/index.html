@@ -67,6 +67,10 @@
           <input id="searchInput" type="text" placeholder="35.658581, 139.745433 或地名 / Google Maps 連結" autocomplete="off" />
           <button type="submit">搜尋</button>
         </form>
+        <div class="row between card">
+          <span class="small">🏠 開機位置：<b id="homeName">—</b> <span id="homeCoords" class="mono muted"></span></span>
+          <button id="goHome" class="small primary">🏠 回家</button>
+        </div>
         <ul id="searchResults" class="list"></ul>
         <div id="targetBox" class="card hidden">
           <div class="row between"><strong>目標點</strong><span id="targetCoords" class="mono small"></span></div>
@@ -75,6 +79,7 @@
             <button id="tpGo" class="primary">⚡ 瞬移到此</button>
             <button id="tpFav">⭐ 收藏</button>
             <button id="tpWaypoint">➕ 加為路徑點</button>
+            <button id="tpSetHome">🏠 設為開機位置</button>
           </div>
         </div>
         <p class="hint">提示：在「🎯 選點」模式下點擊地圖即可設定目標點；地圖上的藍點是手機目前定位。</p>

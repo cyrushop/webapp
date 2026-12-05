@@ -244,6 +244,7 @@ function onState(s) {
   syncSettings(s.settings);
   renderRouteStatus(s.route);
   renderPlanting(s);
+  renderHome(s.home);
   renderCooldown();
   if (s.adb) onAdb(s.adb);
   if (s.device) onDevice({ ...s.device, transport: s.transport });
@@ -452,6 +453,30 @@ async function teleportTo(p) {
 $('tpGo').onclick = () => target && teleportTo(target);
 $('tpFav').onclick = () => target && addFavorite(target, target.label);
 $('tpWaypoint').onclick = () => target && addWaypoint(target);
+$('tpSetHome').onclick = () => target && setHome(target, target.label || 'Home');
+
+// ------------------------------------------------------------------ home (startup location)
+let homeKey = '';
+function renderHome(h) {
+  if (!h) return;
+  $('homeName').textContent = h.name;
+  $('homeCoords').textContent = fmtLL(h);
+  const k = `${h.lat},${h.lng}`;
+  if (k !== homeKey) {
+    homeKey = k;
+    renderFavs();
+  }
+}
+const isHome = (p) => server?.home && Math.abs(server.home.lat - p.lat) < 1e-7 && Math.abs(server.home.lng - p.lng) < 1e-7;
+async function setHome(p, name) {
+  const r = await rpc('setHome', { lat: p.lat, lng: p.lng, name });
+  toast(r.ok ? `🏠 已設「${r.home.name}」為開機位置，以後每次開都會喺呢度` : `設定失敗：${r.error}`);
+  renderFavs();
+}
+$('goHome').onclick = async () => {
+  if (!server?.home) return;
+  await teleportTo({ lat: server.home.lat, lng: server.home.lng });
+};
 
 $('searchForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -698,6 +723,7 @@ $('gpxOut').onclick = () => {
 
 // ------------------------------------------------------------------ favourites
 const SEED_FAVS = [
+  { name: 'Home', lat: 35.658581, lng: 139.745433, tags: ['Home'] },
   { name: '東京鐵塔', lat: 35.658581, lng: 139.745433, tags: ['示例', '東京'] },
   { name: '新宿站', lat: 35.690921, lng: 139.700258, tags: ['示例', '東京'] },
   { name: '台北 101', lat: 25.033976, lng: 121.564472, tags: ['示例', '台北'] },
@@ -789,7 +815,15 @@ function renderFavs() {
       saveFavs();
       renderFavs();
     };
-    li.append(go, edit, del);
+    const homeBtn = document.createElement('button');
+    homeBtn.className = `small${isHome(f) ? ' primary' : ''}`;
+    homeBtn.textContent = '🏠';
+    homeBtn.title = isHome(f) ? '目前開機位置' : '設為開機位置';
+    homeBtn.onclick = (e) => {
+      e.stopPropagation();
+      setHome(f, f.name);
+    };
+    li.append(go, homeBtn, edit, del);
     list.appendChild(li);
   }
 }

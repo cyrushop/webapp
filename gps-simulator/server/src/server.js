@@ -7,7 +7,7 @@ import { Engine } from './engine.js';
 import { AdbBridge } from './adb.js';
 import { DeviceLink } from './device.js';
 import { IosBridge } from './ios.js';
-import { findAdb, installAdb, resolveIosPython, setupIos } from './setup.js';
+import { findAdb, installAdb, loadHome, resolveIosPython, saveConfig, setupIos } from './setup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(__dirname, '../../web');
@@ -23,7 +23,9 @@ const TRANSPORT = ['auto', 'ws', 'adb'].includes(process.env.TRANSPORT) ? proces
 // Allow phones on the LAN (Wi-Fi, no USB) to open /device. Off by default.
 const DEVICE_ALLOW_LAN = /^(1|true|yes)$/i.test(process.env.DEVICE_ALLOW_LAN || '');
 
-const engine = new Engine({ tickMs: TICK_MS });
+// The phone starts at the saved "home" location every time the bridge launches.
+let home = loadHome();
+const engine = new Engine({ tickMs: TICK_MS, start: { lat: home.lat, lng: home.lng } });
 const adb = new AdbBridge({
   adbPath: findAdb(),
   serial: process.env.ADB_SERIAL || '',
@@ -170,6 +172,7 @@ function fullState() {
     adb: adb.status,
     device: device.status,
     ios: ios.status,
+    home,
     transport: activeTransport(),
     transportMode: TRANSPORT,
   };
@@ -232,6 +235,16 @@ const handlers = {
     }
     return r;
   },
+  setHome: (d) => {
+    const lat = Number(d.lat);
+    const lng = Number(d.lng);
+    if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return { ok: false, error: 'invalid coordinates' };
+    home = { name: String(d.name || 'Home').slice(0, 80), lat, lng };
+    saveConfig({ home });
+    broadcast('state', fullState());
+    return { ok: true, home };
+  },
+  goHome: (d) => engine.teleport({ lat: home.lat, lng: home.lng }, { force: !!d.force }),
   shutdown: () => {
     setTimeout(shutdown, 300);
     return { ok: true };

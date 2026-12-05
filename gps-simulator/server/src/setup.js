@@ -182,3 +182,29 @@ export async function installAdb(onLine) {
   onLine(`✅ adb 已安裝：${adb}`);
   return { ok: true, adbPath: adb };
 }
+
+// ---------------- persisted settings (home / startup location) ----------------
+export const DEFAULT_HOME = { name: 'Home', lat: 35.658581, lng: 139.745433 };
+
+function configPath() {
+  return path.join(dataDir(), 'config.json');
+}
+
+export function loadConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(configPath(), 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveConfig(patch) {
+  const next = { ...loadConfig(), ...patch };
+  fs.writeFileSync(configPath(), JSON.stringify(next, null, 2));
+  return next;
+}
+
+export function loadHome() {
+  const h = loadConfig().home;
+  return h && Number.isFinite(h.lat) && Number.isFinite(h.lng) ? h : DEFAULT_HOME;
+}
