@@ -40,6 +40,9 @@ export function findAdb() {
     path.join(HOME, 'Library/Android/sdk/platform-tools/adb'), // Android Studio (macOS)
     path.join(HOME, 'Android/Sdk/platform-tools/adb'), // Android Studio (Linux)
     path.join(HOME, 'platform-tools/adb'),
+    path.join(HOME, 'Documents/platform-tools/adb'),
+    path.join(HOME, 'Downloads/platform-tools/adb'),
+    path.join(HOME, 'Desktop/platform-tools/adb'),
     '/opt/homebrew/bin/adb',
     '/usr/local/bin/adb',
   ];
