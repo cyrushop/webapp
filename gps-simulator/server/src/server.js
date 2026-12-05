@@ -32,6 +32,19 @@ const adb = new AdbBridge({
   reversePort: TRANSPORT === 'adb' ? 0 : PORT,
 });
 const device = new DeviceLink();
+// adb may be installed or moved while the bridge runs (and re-opening the app doesn't restart
+// it), so look for it again whenever the current path isn't usable.
+function refreshAdbPath() {
+  if (process.env.ADB_PATH || DRY_RUN) return;
+  const usable = path.isAbsolute(adb.adbPath) && fs.existsSync(adb.adbPath) && !adb.status.adbMissing;
+  if (usable) return;
+  const found = findAdb();
+  if (found !== adb.adbPath) {
+    console.log(`adb: using ${found}`);
+    adb.adbPath = found;
+    adb.lastError = '';
+  }
+}
 // iPhone (iOS 17.4+) via ios/ios_bridge.py. IOS=1 starts it at launch; the UI can toggle it too.
 const VENV_PY = path.resolve(__dirname, '../../ios/.venv/bin/python');
 const ios = new IosBridge({
@@ -192,9 +205,9 @@ const handlers = {
   clearAction: () => (engine.clearAction(), { ok: true }),
   cooldown: (d) => ({ ok: true, cooldown: engine.cooldownFor({ lat: Number(d.lat), lng: Number(d.lng) }) }),
   stopMocking: () => (engine.stopMocking(), { ok: true }),
-  devices: () => adb.devices(),
-  selectDevice: (d) => adb.selectDevice(String(d.serial || '')),
-  connect: () => adb.connect(),
+  devices: () => (refreshAdbPath(), adb.devices()),
+  selectDevice: (d) => (refreshAdbPath(), adb.selectDevice(String(d.serial || ''))),
+  connect: () => (refreshAdbPath(), adb.connect()),
   setupPhone: () => adb.setupPhone(),
   reverse: () => adb.reverse(),
   iosStart: () => (ios.start(), { ok: true }),
@@ -262,7 +275,10 @@ server.listen(PORT, HOST, async () => {
   if (/^(1|true|yes)$/i.test(process.env.IOS || '')) ios.start();
   // Re-attach automatically after the cable is re-plugged (this also restores `adb reverse`).
   setInterval(() => {
-    if (!DRY_RUN && !adb.shell && TRANSPORT !== 'ws') adb.connect().catch(() => {});
+    if (!DRY_RUN && !adb.shell && TRANSPORT !== 'ws') {
+      refreshAdbPath();
+      adb.connect().catch(() => {});
+    }
     else if (!DRY_RUN && adb.shell && !device.connected && TRANSPORT !== 'adb' && !adb.reverseOk) adb.reverse();
   }, 5000);
   const r = await adb.connect();
