@@ -42,6 +42,9 @@ export class AdbBridge extends EventEmitter {
       lastSentAt: this.lastSentAt,
       reversePort: this.reversePort,
       reverseOk: this.reverseOk,
+      adbPath: this.adbPath,
+      adbMissing: /ENOENT|not found/i.test(this.lastError),
+      devicesSeen: this.devicesSeen || [],
     };
   }
 
@@ -92,9 +95,16 @@ export class AdbBridge extends EventEmitter {
       this.emit('status', this.status);
       return { ok: false, error: list.error };
     }
+    this.devicesSeen = list.devices;
     const ready = list.devices.filter((d) => d.state === 'device');
     if (!ready.length) {
-      this.lastError = '找不到已授權的裝置（請開啟 USB 偵錯並在手機上允許此電腦）';
+      if (list.devices.some((d) => d.state === 'unauthorized')) {
+        this.lastError = '手機未授權呢部電腦：解鎖手機，喺「允許 USB 偵錯？」撳「允許」（剔「一律允許」）';
+      } else if (list.devices.some((d) => d.state === 'offline')) {
+        this.lastError = '手機狀態 offline：拔線重插，或喺手機關閉再開啟 USB 偵錯';
+      } else {
+        this.lastError = '搵唔到手機：確認 USB 線支援資料傳輸、手機已開「USB 偵錯」，並揀「檔案傳輸」模式';
+      }
       this.emit('status', this.status);
       return { ok: false, error: this.lastError };
     }

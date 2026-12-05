@@ -7,7 +7,7 @@ import { Engine } from './engine.js';
 import { AdbBridge } from './adb.js';
 import { DeviceLink } from './device.js';
 import { IosBridge } from './ios.js';
-import { findAdb, resolveIosPython, setupIos } from './setup.js';
+import { findAdb, installAdb, resolveIosPython, setupIos } from './setup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(__dirname, '../../web');
@@ -206,6 +206,16 @@ const handlers = {
         ios.stop();
         ios.start();
       }
+    }
+    return r;
+  },
+  installAdb: async () => {
+    const r = await installAdb((line) => broadcast('setupLog', line));
+    if (r.ok) {
+      adb.adbPath = r.adbPath;
+      adb.disconnect();
+      const c = await adb.connect();
+      broadcast('setupLog', c.ok ? `已連接手機 ${c.serial || ''}` : `adb：${c.error}`);
     }
     return r;
   },

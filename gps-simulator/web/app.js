@@ -111,7 +111,10 @@ function connect() {
     else if (type === 'adb') onAdb(data);
     else if (type === 'device') onDevice(data);
     else if (type === 'ios') onIos(data);
-    else if (type === 'iosSetupLog') {
+    else if (type === 'setupLog') {
+      $('devLog').classList.remove('hidden');
+      $('devLog').textContent += `${data}\n`;
+    } else if (type === 'iosSetupLog') {
       $('iosLog').classList.remove('hidden');
       $('iosLog').textContent += `${data}\n`;
       $('iosLog').scrollTop = $('iosLog').scrollHeight;
@@ -298,6 +301,10 @@ function renderLink() {
       lines.push(`模擬位置 App：${d.mockApp == null ? '—' : d.mockApp ? '✅' : '❌ 未選取'}　Providers：${esc((d.providers || []).join(', ') || '—')}`);
       if (d.error) lines.push(`<span class="warn">手機錯誤：${esc(d.error)}</span>`);
     }
+  }
+  $('adbMissing').classList.toggle('hidden', !(a && a.adbMissing && !a.dryRun));
+  if (a && a.devicesSeen?.length) {
+    lines.push(`偵測到：${a.devicesSeen.map((x) => `${esc(x.serial)} [${esc(x.state)}]`).join('、')}`);
   }
   if (a) {
     lines.push(`ADB：${a.dryRun ? 'DRY RUN' : a.connected ? '✅' : '❌'}　裝置 ${esc(a.serial || '—')}　reverse ${a.reverseOk ? `✅ tcp:${a.reversePort}` : '❌'}`);
@@ -967,6 +974,14 @@ $('iosToggle').onclick = async () => {
   const on = lastIos?.enabled;
   const r = await rpc(on ? 'iosStop' : 'iosStart');
   if (!r.ok) toast(r.error || '失敗');
+};
+$('adbInstall').onclick = async () => {
+  $('adbInstall').disabled = true;
+  $('devLog').classList.remove('hidden');
+  $('devLog').textContent = '';
+  const r = await rpc('installAdb', {}, 5 * 60 * 1000);
+  $('adbInstall').disabled = false;
+  toast(r.ok ? 'adb 已安裝' : `安裝失敗：${r.error || ''}`);
 };
 $('iosSetup').onclick = async () => {
   $('iosSetup').disabled = true;

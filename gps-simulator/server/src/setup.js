@@ -36,6 +36,7 @@ function onPath(name) {
 export function findAdb() {
   if (process.env.ADB_PATH) return process.env.ADB_PATH;
   const candidates = [
+    path.join(dataDir(), 'platform-tools', 'adb'), // downloaded by installAdb()
     path.join(HOME, 'Library/Android/sdk/platform-tools/adb'), // Android Studio (macOS)
     path.join(HOME, 'Android/Sdk/platform-tools/adb'), // Android Studio (Linux)
     path.join(HOME, 'platform-tools/adb'),
@@ -143,4 +144,38 @@ export async function setupIos(onLine) {
   } finally {
     setupRunning = false;
   }
+}
+
+/**
+ * Downloads Google's official Platform-Tools (adb) into <dataDir>/platform-tools.
+ * adb can't be bundled (Android SDK licence), so the user triggers this download themselves.
+ */
+export async function installAdb(onLine) {
+  const plat = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'windows' : 'linux';
+  const url = `https://dl.google.com/android/repository/platform-tools-latest-${plat}.zip`;
+  const dir = dataDir();
+  const zip = path.join(dir, 'platform-tools.zip');
+  onLine(`下載 Google 官方 Platform-Tools：${url}`);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    fs.writeFileSync(zip, Buffer.from(await res.arrayBuffer()));
+  } catch (e) {
+    onLine(`下載失敗：${e.message}`);
+    return { ok: false, error: e.message };
+  }
+  fs.rmSync(path.join(dir, 'platform-tools'), { recursive: true, force: true });
+  onLine('解壓…');
+  const ok =
+    process.platform === 'darwin'
+      ? await run('/usr/bin/ditto', ['-x', '-k', zip, dir], onLine)
+      : await run('unzip', ['-q', '-o', zip, '-d', dir], onLine);
+  fs.rmSync(zip, { force: true });
+  const adb = path.join(dir, 'platform-tools', 'adb');
+  if (!ok || !isExec(adb)) {
+    onLine('解壓失敗或找不到 adb');
+    return { ok: false, error: 'unzip failed' };
+  }
+  onLine(`✅ adb 已安裝：${adb}`);
+  return { ok: true, adbPath: adb };
 }

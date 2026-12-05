@@ -202,6 +202,11 @@
             <select id="devSelect"></select>
             <button id="devConnect">連接</button>
           </div>
+          <div id="adbMissing" class="card hidden">
+            <strong>⚠️ 呢部電腦未有 adb（連接 Android 必需）</strong>
+            <p class="hint">撳下面會由 Google 官方下載 Android SDK Platform-Tools（約 10 MB）。下載即表示同意 <a href="https://developer.android.com/studio/terms" target="_blank" rel="noopener">Android SDK 條款</a>。已裝 Android Studio 的話一般唔使。</p>
+            <button id="adbInstall" class="primary">⬇️ 下載 adb（Google 官方）</button>
+          </div>
           <div class="row gap wrap">
             <button id="devSetup" class="primary">🛠 一鍵設定手機</button>
             <button id="devReverse" title="重新建立 USB 通道（adb reverse）">🔌 重建直連</button>
