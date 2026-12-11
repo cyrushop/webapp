@@ -14,16 +14,20 @@ function load(){
   try{ const s = JSON.parse(localStorage.getItem(KEY)); if(s) return Object.assign(blank(), s); }catch(e){}
   return blank();
 }
-function blank(){ return {name:'小朋友', showJp:false, sents:{}, chars:{}, custom:[], stickers:[], log:[]}; }
+function blank(){ return {name:'小朋友', showJp:false, sents:{}, chars:{}, custom:[], stickers:[], log:[], level:1, pick:{}}; }
+const LEVELS = {1:'入門', 2:'幼稚園高班', 3:'小一', 4:'小二', 0:'自訂'};
+const MAXNEW = 6; // 每次最多學幾多個新字
 let S = load();
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} }
 
 function allSents(){
-  const b = D.sents.map((s,i)=>({id:'b'+i, t:s.t, q:s.q, audio:'s_'+i, qaudio:'q_'+i}));
-  const c = S.custom.map((s,i)=>({id:'c'+i, t:s.t, q:s.q||'', audio:null, qaudio:null}));
+  const b = D.sents.map(s=>({id:s.id, t:s.t, q:s.q, lv:s.lv, audio:s.a, qaudio:s.qa}));
+  const c = S.custom.map((s,i)=>({id:'c'+i, t:s.t, q:s.q||'', lv:0, audio:null, qaudio:null}));
   return b.concat(c);
 }
 function sentById(id){ return allSents().find(s=>s.id===id); }
+function levelSents(lv){ return allSents().filter(s=>s.lv===lv); }
+const known = ch => S.chars[ch] && S.chars[ch].box>=3;
 
 /* ---------- 聲音 ---------- */
 const AC = new (window.AudioContext || window.webkitAudioContext)();
@@ -34,14 +38,15 @@ function unlock(){
 }
 document.addEventListener('touchstart', unlock, {passive:true});
 document.addEventListener('pointerdown', unlock);
-let packP = null;
-function loadPack(){
-  if(!packP) packP = fetch('audio.json').then(r=>{ if(!r.ok) throw new Error('pack'); return r.json(); }).catch(e=>{ packP=null; throw e; });
-  return packP;
+const packP = {};
+function loadPack(n){
+  if(!packP[n]) packP[n] = fetch('audio-'+n+'.json').then(r=>{ if(!r.ok) throw new Error('pack'); return r.json(); }).catch(e=>{ delete packP[n]; throw e; });
+  return packP[n];
 }
 async function getBuf(key){
   if(bufs[key]) return bufs[key];
-  const pack = await loadPack();
+  const pn = D.aidx[key]; if(!pn) throw new Error('no audio '+key);
+  const pack = await loadPack(pn);
   if(!pack[key]) throw new Error('no audio '+key);
   const bin = atob(pack[key]); const u8 = new Uint8Array(bin.length);
   for(let i=0;i<bin.length;i++) u8[i] = bin.charCodeAt(i);
@@ -86,7 +91,7 @@ async function play(...items){
   for(const it of items){
     if(token!==playToken) return;
     try{
-      if(typeof it === 'string') await playKey(it, token);
+      if(typeof it === 'string'){ if(D.aidx[it]) await playKey(it, token); }
       else if(it && it.tts) await tts(it.tts, token);
     }catch(e){ if(typeof it==='string'){ const t=fallbackText(it); if(t) await tts(t, token); } }
   }
@@ -100,7 +105,7 @@ function fallbackText(key){
   return '';
 }
 const charAudio = ch => C[ch] ? 'c_'+ch : {tts:ch};
-const wordAudio = ch => C[ch] ? 'w_'+ch : null;
+const wordAudio = ch => D.aidx['w_'+ch] ? 'w_'+ch : null;
 function sentAudio(s){ return s.audio || {tts:s.t}; }
 function sentDuration(s){
   if(s.audio && bufs[s.audio]) return bufs[s.audio].duration;
@@ -130,7 +135,7 @@ function dueChars(){ const now=Date.now(); return learnedChars().filter(ch=>S.ch
 function jp(ch){ return (S.showJp && C[ch]) ? '<small>'+C[ch].jp+'</small>' : ''; }
 function sentenceTiles(text, opts={}){
   let hi = 0;
-  return '<div class="sentence">'+[...text].map((ch)=>{
+  return '<div class="sentence'+([...text].filter(isHan).length>9?' long':'')+'">'+[...text].map((ch)=>{
     if(!isHan(ch)) return '<div class="tile punct">'+esc(ch)+'</div>';
     const i = hi++;
     const cls = ['tile'];
@@ -164,19 +169,35 @@ A.say = ch => { const w = wordAudio(ch); play(charAudio(ch)); };
 A.home = () => home();
 
 /* ---------- 主頁 ---------- */
+function curLevel(){ const l=S.level; return (l===0 && !S.custom.length) ? 1 : l; }
 function nextSentId(){
-  const list = allSents();
+  const list = levelSents(curLevel());
+  if(S.pick[curLevel()] && list.some(s=>s.id===S.pick[curLevel()])) return S.pick[curLevel()];
   const n = list.find(s=>!(S.sents[s.id] && S.sents[s.id].stars));
   return (n || list[0]).id;
+}
+function otherSentId(curId){
+  const list = levelSents(curLevel()).filter(s=>s.id!==curId);
+  if(!list.length) return curId;
+  const fresh = list.filter(s=>!(S.sents[s.id] && S.sents[s.id].stars));
+  const pool = fresh.length ? fresh : list;
+  return pool[Math.floor(Math.random()*pool.length)].id;
+}
+A.swapHome = () => { S.pick[curLevel()] = otherSentId(nextSentId()); save(); home(); play('p_swap'); };
+A.swapLesson = () => { const id = otherSentId(L.s.id); S.pick[curLevel()] = id; save(); A.lesson(id); };
+A.level = lv => { S.level = +lv; save(); home(); };
+function levelChips(){
+  const lvs = [1,2,3,4].concat(S.custom.length? [0]:[]);
+  return '<div class="row levels">'+lvs.map(l=>'<button class="btn small '+(l===curLevel()?'':'ghost')+'" data-act="level" data-arg="'+l+'">'+(l? '⭐'.repeat(l)+' ':'✏️ ')+LEVELS[l]+'</button>').join('')+'</div>';
 }
 function home(){
   stopAudio();
   const due = dueChars().length, learned = learnedChars().length;
   const nextId = nextSentId();
-  const items = allSents().map((s,i)=>{
+  const items = levelSents(curLevel()).map((s,i)=>{
     const st = (S.sents[s.id]||{}).stars||0;
     return '<div class="mapitem'+(s.id===nextId?' next':'')+'" data-act="lesson" data-arg="'+s.id+'">'+
-      '<span class="num">第 '+(i+1)+' 句'+(s.id[0]==='c'?'（自訂）':'')+'</span>'+esc(s.t)+
+      '<span class="num">第 '+(i+1)+' 句</span>'+esc(s.t)+
       '<span class="stars">'+(st? '⭐'.repeat(Math.min(st,3)) : '☆')+'</span></div>';
   }).join('');
   render(
@@ -184,8 +205,10 @@ function home(){
     '<p class="sub">已經認識 '+learned+' 個字 '+(S.stickers.length? '· 貼紙 '+S.stickers.length+' 張':'')+'</p>'+
     '<div class="row">'+
       (due? '<button class="btn big pink" data-act="review">🔁 先溫習 '+due+' 個字</button>':'')+
-      '<button class="btn big" data-act="lesson" data-arg="'+nextId+'">📖 讀新句子</button>'+
+      '<button class="btn big" data-act="lesson" data-arg="'+nextId+'">📖 讀：'+esc(sentById(nextId).t)+'</button>'+
+      '<button class="btn sky" data-act="swapHome">🔀 換一句</button>'+
     '</div>'+
+    '<p class="sub">難度</p>'+levelChips()+
     '<div class="row"><button class="btn sky" data-act="box">💎 我嘅字寶箱</button>'+
     (S.stickers.length? '<button class="btn purple" data-act="stickers">🎁 我嘅貼紙</button>':'')+'</div>'+
     '<div class="map">'+items+'</div>'+
@@ -205,27 +228,33 @@ function bindHold(el, fn){
 let L = null;
 A.lesson = id => {
   const s = sentById(id); if(!s) return home();
-  const chars = [...new Set([...s.t].filter(isHan))];
-  L = {s, chars, idx:0, step:'try', miss:{}, knew:{}, tries:0, revealed:false, heard:false};
+  const all = [...new Set([...s.t].filter(isHan))];
+  const todo = all.filter(ch=>!known(ch));
+  const chars = todo.slice(0, MAXNEW);
+  L = {s, chars, all, left: todo.length - chars.length, idx:0, step:'try', miss:{}, knew:{}, tries:0, revealed:false, heard:false};
   readScreen();
 };
 function readScreen(){
   const s = L.s;
   render(
     '<div class="topbar"><button class="btn small ghost" data-act="home">🏠</button><span class="sub">一齊讀</span><span style="width:84px"></span></div>'+
-    '<div class="card">'+sentenceTiles(s.t)+
+    '<div class="card">'+sentenceTiles(s.t,{done:L.all.filter(known)})+
       '<div class="row"><button class="btn sky" data-act="playSent">🔊 聽句子</button></div>'+
       (s.q? '<div class="qcard"><span>💬</span><span><b>家長問吓佢：</b>'+esc(s.q)+'</span>'+
         (s.qaudio? '<button class="btn small ghost" data-act="playQ">🔊</button>':'')+'</div>':'')+
     '</div>'+
-    '<p class="sub">撳任何一個字都可以聽佢點讀</p>'+
-    '<button class="btn big ok" data-act="startChars">開始學字 ➜</button>'
+    '<p class="sub">撳任何一個字都可以聽佢點讀'+(L.all.some(known)? '；綠色嘅字你已經識':'')+'</p>'+
+    (L.left? '<p class="sub">呢句字比較多，今次先學 '+L.chars.length+' 個，其餘 '+L.left+' 個下次再學</p>':'')+
+    '<div class="row"><button class="btn sky" data-act="swapLesson">🔀 換一句</button>'+
+    (L.chars.length? '<button class="btn big ok" data-act="startChars">開始學 '+L.chars.length+' 個字 ➜</button>'
+      : '<button class="btn big ok" data-act="toReadAll">全部字都識！自己讀 ➜</button>')+'</div>'
   );
   later(()=>highlightSentence(s), 300);
 }
 A.playSent = () => highlightSentence(L.s);
 A.playQ = () => play(L.s.qaudio);
 A.startChars = () => { L.idx=0; startChar(); };
+A.toReadAll = () => readAllScreen();
 
 function curCh(){ return L.chars[L.idx]; }
 function startChar(){
@@ -261,7 +290,7 @@ function charScreen(first){
             '<button class="btn ok" data-act="knew">⭐ 我讀啱咗！</button>'+
             '<button class="btn" data-act="toRemember">➜ 學吓佢</button>'
           :
-            (d && !L.revealed? '<button class="btn purple" data-act="reveal">💡 俾個提示</button>':'')+
+            (d && (d.e||d.w) && !L.revealed? '<button class="btn purple" data-act="reveal">💡 俾個提示</button>':'')+
             '<button class="btn sky" data-act="hear">🔊 聽答案</button>')+
         '</div>'+
       '</div>');
@@ -305,11 +334,11 @@ function partsHtml(ch){
 A.reveal = () => { L.revealed = true; charScreen(false); play('p_hint'); };
 A.hear = () => { L.heard = true; charScreen(false); const w=wordAudio(curCh()); play(charAudio(curCh()), ...(w?[w]:[])); };
 A.knew = () => {
-  const ch = curCh(); L.knew[ch] = true; confetti(); play('p_good2');
-  L.step = 'find'; later(()=>charScreen(true), 1400);
+  const ch = curCh(); L.knew[ch] = true; confetti(); play('p_skip');
+  later(nextChar, 1400);
 };
 A.toRemember = () => { L.step = C[curCh()] ? 'remember' : 'trace'; charScreen(true); };
-A.hearHint = () => play('h_'+curCh(), 'w_'+curCh());
+A.hearHint = () => { const ch=curCh(); play(...['h_'+ch, 'w_'+ch].filter(k=>D.aidx[k])); };
 A.toTrace = () => { L.step='trace'; charScreen(true); };
 A.toFind = () => { L.step='find'; charScreen(true); };
 A.clearTrace = () => { const cv=document.getElementById('cv'); if(cv) cv.getContext('2d').clearRect(0,0,cv.width,cv.height); };
@@ -379,7 +408,8 @@ A.finish = () => {
   L.chars.forEach(ch=>{
     const c = cs(ch); c.seen++;
     if(L.miss[ch]) c.wrong++; else c.right++;
-    if(c.box===0){ newCount++; c.box = (L.knew[ch] && !L.miss[ch]) ? 2 : 1; c.due = now + INTERVAL[c.box]*DAY - 4*3600000; }
+    if(L.knew[ch]){ if(c.box===0) newCount++; c.box = Math.max(c.box, 3); c.due = now + INTERVAL[c.box]*DAY - 4*3600000; }
+    else if(c.box===0){ newCount++; c.box = 1; c.due = now + INTERVAL[1]*DAY - 4*3600000; }
     else if(L.miss[ch]){ c.box = 1; c.due = now + DAY - 4*3600000; }
   });
   const st = STICKERS[Math.floor(Math.random()*STICKERS.length)];
@@ -501,6 +531,9 @@ function parent(){
     '<input id="cText" placeholder="例如：我喜歡畫畫。"><input id="cQ" placeholder="（可選）問小朋友嘅問題" style="margin-top:8px">'+
     '<div class="row" style="justify-content:flex-start;margin-top:8px"><button class="btn small ok" data-act="cAdd">加入</button></div>'+
     S.custom.map((c,i)=>'<div>'+esc(c.t)+' <button class="btn small ghost" data-act="cDel" data-arg="'+i+'">刪除</button></div>').join('')+
+    '<label>佢已經識嘅字（一撳就標記成「已識」，之後學句子會自動跳過）</label>'+
+    '<div class="row" style="justify-content:flex-start">'+[1,2,3,4].map(l=>'<button class="btn small ghost" data-act="markLv" data-arg="'+l+'">'+LEVELS[l]+'（'+Object.values(C).filter(c=>c.lv===l).length+' 字）</button>').join('')+'</div>'+
+    '<label>或者逐個字打入（例如：天地人你我他）</label><input id="knownTxt"><div class="row" style="justify-content:flex-start;margin-top:8px"><button class="btn small ok" data-act="markTxt">標記已識</button></div>'+
     '<label>備份 / 還原進度</label>'+
     '<div class="row" style="justify-content:flex-start"><button class="btn small sky" data-act="pExport">複製備份碼</button>'+
     '<button class="btn small purple" data-act="pImport">貼上還原</button>'+
@@ -509,6 +542,13 @@ function parent(){
     '<p style="color:#8D6E63">建議用法：每次 5 至 10 分鐘、一句句子就夠，佢仲有興趣嗰陣就停。溫習會按「隔 1、2、4、7、14 日」自動安排。</p>'+
   '</div>');
 }
+function markKnown(list){
+  const now = Date.now(); let n=0;
+  list.forEach(ch=>{ if(!isHan(ch)) return; const c = cs(ch); if(c.box<4){ c.box = 4; c.due = now + INTERVAL[4]*DAY; n++; } });
+  save(); toast('已標記 '+n+' 個字'); parent();
+}
+A.markLv = lv => { if(confirm('將「'+LEVELS[lv]+'」全部字標記做已識？')) markKnown(Object.keys(C).filter(ch=>C[ch].lv===+lv)); };
+A.markTxt = () => markKnown([...new Set([...document.getElementById('knownTxt').value])]);
 A.pSave = () => { S.name = document.getElementById('pName').value.trim() || '小朋友'; S.showJp = document.getElementById('pJp').checked; save(); toast('已儲存'); };
 A.pVoice = () => {
   pickVoice();
