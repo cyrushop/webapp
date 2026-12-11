@@ -14,7 +14,8 @@ function load(){
   try{ const s = JSON.parse(localStorage.getItem(KEY)); if(s) return Object.assign(blank(), s); }catch(e){}
   return blank();
 }
-function blank(){ return {name:'小朋友', showJp:false, sents:{}, chars:{}, custom:[], stickers:[], log:[], level:1, pick:{}}; }
+function blank(){ return {name:'小朋友', showJp:false, sents:{}, chars:{}, custom:[], stickers:[], log:[], level:1, pick:{}, batch:{}}; }
+const BATCH = 12;
 const LEVELS = {1:'入門', 2:'幼稚園高班', 3:'小一', 4:'小二', 0:'自訂'};
 const MAXNEW = 6; // 每次最多學幾多個新字
 let S = load();
@@ -27,6 +28,10 @@ function allSents(){
 }
 function sentById(id){ return allSents().find(s=>s.id===id); }
 function levelSents(lv){ return allSents().filter(s=>s.lv===lv); }
+function nBatches(lv){ return Math.max(1, Math.ceil(levelSents(lv).length/BATCH)); }
+function batchIdx(lv){ return (S.batch[lv]||0) % nBatches(lv); }
+function batchSents(lv){ const b = batchIdx(lv); return levelSents(lv).slice(b*BATCH, b*BATCH+BATCH); }
+const isDone = s => S.sents[s.id] && S.sents[s.id].stars;
 const known = ch => S.chars[ch] && S.chars[ch].box>=3;
 
 /* ---------- 聲音 ---------- */
@@ -171,19 +176,25 @@ A.home = () => home();
 /* ---------- 主頁 ---------- */
 function curLevel(){ const l=S.level; return (l===0 && !S.custom.length) ? 1 : l; }
 function nextSentId(){
-  const list = levelSents(curLevel());
+  const list = batchSents(curLevel());
   if(S.pick[curLevel()] && list.some(s=>s.id===S.pick[curLevel()])) return S.pick[curLevel()];
   const n = list.find(s=>!(S.sents[s.id] && S.sents[s.id].stars));
   return (n || list[0]).id;
 }
 function otherSentId(curId){
-  const list = levelSents(curLevel()).filter(s=>s.id!==curId);
+  const list = batchSents(curLevel()).filter(s=>s.id!==curId);
   if(!list.length) return curId;
   const fresh = list.filter(s=>!(S.sents[s.id] && S.sents[s.id].stars));
   const pool = fresh.length ? fresh : list;
   return pool[Math.floor(Math.random()*pool.length)].id;
 }
-A.swapHome = () => { S.pick[curLevel()] = otherSentId(nextSentId()); save(); home(); play('p_swap'); };
+A.swapHome = () => {
+  const lv = curLevel(), n = nBatches(lv);
+  if(n < 2){ toast('呢個難度暫時只有一批句子'); return; }
+  let b = batchIdx(lv);
+  for(let k=1;k<=n;k++){ const c=(b+k)%n; const list=levelSents(lv).slice(c*BATCH,c*BATCH+BATCH); if(list.some(s=>!isDone(s)) || k===n){ b=c; break; } }
+  S.batch[lv] = b; delete S.pick[lv]; save(); home(); play('p_swapall');
+};
 A.swapLesson = () => { const id = otherSentId(L.s.id); S.pick[curLevel()] = id; save(); A.lesson(id); };
 A.level = lv => { S.level = +lv; save(); home(); };
 function levelChips(){
@@ -194,10 +205,10 @@ function home(){
   stopAudio();
   const due = dueChars().length, learned = learnedChars().length;
   const nextId = nextSentId();
-  const items = levelSents(curLevel()).map((s,i)=>{
+  const items = batchSents(curLevel()).map((s,i)=>{
     const st = (S.sents[s.id]||{}).stars||0;
     return '<div class="mapitem'+(s.id===nextId?' next':'')+'" data-act="lesson" data-arg="'+s.id+'">'+
-      '<span class="num">第 '+(i+1)+' 句</span>'+esc(s.t)+
+      '<span class="num">第 '+(batchIdx(curLevel())*BATCH+i+1)+' 句</span>'+esc(s.t)+
       '<span class="stars">'+(st? '⭐'.repeat(Math.min(st,3)) : '☆')+'</span></div>';
   }).join('');
   render(
@@ -206,11 +217,12 @@ function home(){
     '<div class="row">'+
       (due? '<button class="btn big pink" data-act="review">🔁 先溫習 '+due+' 個字</button>':'')+
       '<button class="btn big" data-act="lesson" data-arg="'+nextId+'">📖 讀：'+esc(sentById(nextId).t)+'</button>'+
-      '<button class="btn sky" data-act="swapHome">🔀 換一句</button>'+
     '</div>'+
     '<p class="sub">難度</p>'+levelChips()+
     '<div class="row"><button class="btn sky" data-act="box">💎 我嘅字寶箱</button>'+
     (S.stickers.length? '<button class="btn purple" data-act="stickers">🎁 我嘅貼紙</button>':'')+'</div>'+
+    '<div class="row" style="align-items:center"><span class="sub">'+LEVELS[curLevel()]+' · 第 '+(batchIdx(curLevel())+1)+' / '+nBatches(curLevel())+' 批（共 '+levelSents(curLevel()).length+' 句）</span>'+
+      (nBatches(curLevel())>1? '<button class="btn sky" data-act="swapHome">🔀 全部換新句子</button>':'')+'</div>'+
     '<div class="map">'+items+'</div>'+
     '<div class="row" style="margin-top:20px"><button class="btn small ghost hold" id="parentBtn">👨‍👩‍👧 家長（按住 2 秒）<span class="fill"></span></button></div>'
   );
