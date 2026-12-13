@@ -128,6 +128,20 @@
           <label class="filebtn">📂 匯入 GPX<input id="gpxIn" type="file" accept=".gpx,application/gpx+xml" hidden /></label>
           <button id="gpxOut">💾 匯出 GPX</button>
         </div>
+
+        <div class="card">
+          <div class="row between">
+            <strong>📁 已儲存路線 (<span id="savedCount">0</span>)</strong>
+            <button id="routeSave" class="small primary">💾 儲存目前路線</button>
+          </div>
+          <input id="savedFilter" type="text" placeholder="搜尋路線名稱" />
+          <ul id="savedList" class="list"></ul>
+          <div class="row gap wrap">
+            <button id="routesExport" class="small">⬆️ 匯出全部（備份）</button>
+            <label class="filebtn small">⬇️ 匯入備份<input id="routesImport" type="file" accept=".json,application/json" hidden /></label>
+          </div>
+          <p class="hint">路線儲存喺呢部電腦（重開 App、更新版本都唔會唔見）。用「匯出全部」可以搬去另一部 Mac。</p>
+        </div>
       </section>
 
       <!-- favourites -->

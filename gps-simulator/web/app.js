@@ -96,7 +96,10 @@ let server = null; // latest state snapshot
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = () => setDot('ws', 'on', '橋接已連線');
+  ws.onopen = () => {
+    setDot('ws', 'on', '橋接已連線');
+    loadSavedRoutes();
+  };
   ws.onclose = () => {
     setDot('ws', 'off', '未連線（重試中…）');
     setDot('adb', 'off', '—');
@@ -111,6 +114,7 @@ function connect() {
     else if (type === 'adb') onAdb(data);
     else if (type === 'device') onDevice(data);
     else if (type === 'ios') onIos(data);
+    else if (type === 'routesChanged') loadSavedRoutes();
     else if (type === 'setupLog') {
       $('devLog').classList.remove('hidden');
       $('devLog').textContent += `${data}\n`;
@@ -578,6 +582,8 @@ $('wpClear').onclick = async () => {
   renderWaypoints();
   previewStraight();
   await rpc('clearRoute');
+  currentSavedId = null;
+  renderSavedRoutes();
 };
 $('routing').value = prefs.routing;
 $('routing').onchange = (e) => {
@@ -630,6 +636,137 @@ function resetBuildBtn() {
   $('buildRoute').disabled = false;
   $('buildRoute').textContent = '🧭 生成並載入路線';
 }
+
+// ------------------------------------------------------------------ saved routes
+let savedRoutes = [];
+let currentSavedId = null; // the saved route now loaded in the editor (for "update")
+const LOOP_NAMES = { once: '單次', pingpong: '往返', circuit: '繞圈' };
+
+async function loadSavedRoutes() {
+  const r = await rpc('routesList');
+  if (r.ok) {
+    savedRoutes = r.routes;
+    renderSavedRoutes();
+  }
+}
+
+function renderSavedRoutes() {
+  $('savedCount').textContent = savedRoutes.length;
+  const q = $('savedFilter').value.trim().toLowerCase();
+  const list = $('savedList');
+  list.innerHTML = '';
+  const rows = savedRoutes.filter((r) => !q || r.name.toLowerCase().includes(q));
+  if (!rows.length) list.innerHTML = `<li class="muted">${savedRoutes.length ? '冇符合嘅路線' : '未有儲存路線：畫好路線後撳「💾 儲存目前路線」'}</li>`;
+  for (const r of rows) {
+    const li = document.createElement('li');
+    const when = new Date(r.updatedAt).toLocaleDateString();
+    li.innerHTML = `<span class="grow"><b>${esc(r.name)}</b>${r.id === currentSavedId ? ' <span class="pill">載入中</span>' : ''}<br><span class="small muted">${fmtDist(r.lengthM)} · ${LOOP_NAMES[r.loopMode] || ''} · ${r.routing === 'road' ? '沿道路' : '直線'} · ${when}</span></span>`;
+    li.title = '撳一下載入';
+    li.onclick = () => openSavedRoute(r.id, false);
+    const mk = (txt, title, cls, fn) => {
+      const b = document.createElement('button');
+      b.className = `small ${cls}`;
+      b.textContent = txt;
+      b.title = title;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        fn();
+      };
+      return b;
+    };
+    li.append(
+      mk('▶', '載入並開始', 'primary', () => openSavedRoute(r.id, true)),
+      mk('✎', '改名', '', async () => {
+        const name = prompt('路線名稱：', r.name);
+        if (name != null && name.trim()) await rpc('routeRename', { id: r.id, name: name.trim() });
+      }),
+      mk('✕', '刪除', 'danger', async () => {
+        if (await confirmDialog('刪除路線？', `「${esc(r.name)}」會永久刪除。`)) {
+          await rpc('routeDelete', { id: r.id });
+          if (currentSavedId === r.id) currentSavedId = null;
+        }
+      }),
+    );
+    list.appendChild(li);
+  }
+}
+$('savedFilter').oninput = renderSavedRoutes;
+
+async function openSavedRoute(id, start) {
+  const r = await rpc('routeGet', { id });
+  if (!r.ok) return toast(r.error);
+  const rt = r.route;
+  waypoints = rt.waypoints.map((p) => ({ ...p }));
+  saveWaypoints();
+  renderWaypoints();
+  $('loopMode').value = rt.loopMode;
+  $('routing').value = rt.routing;
+  prefs.routing = rt.routing;
+  savePrefs();
+  routeGeometry = rt.geometry;
+  routeLine.setLatLngs(rt.geometry.map((p) => [p.lat, p.lng])).addTo(map);
+  map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+  pushSettings({ loopMode: rt.loopMode });
+  const s = await rpc('setRoute', { points: rt.geometry });
+  if (!s.ok) return toast(`載入失敗：${s.error}`);
+  currentSavedId = rt.id;
+  renderSavedRoutes();
+  switchTab('route');
+  toast(`已載入「${rt.name}」（${fmtDist(s.lengthM)}）`);
+  if (start) $('routeStart').click();
+}
+
+$('routeSave').onclick = async () => {
+  if (waypoints.length < 2 && routeGeometry.length < 2) return toast('請先畫好路線（最少 2 個路徑點）');
+  const current = savedRoutes.find((r) => r.id === currentSavedId);
+  let id;
+  let name;
+  if (current && (await confirmDialog('更新路線？', `撳「仍然執行」會覆蓋「${esc(current.name)}」；撳「取消」就另存新路線。`))) {
+    id = current.id;
+    name = current.name;
+  } else {
+    const d = new Date();
+    const def = `路線 ${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    name = prompt('路線名稱：', def);
+    if (name == null) return;
+  }
+  const r = await rpc(
+    'routeSave',
+    {
+      id,
+      name,
+      waypoints,
+      geometry: routeGeometry.length >= 2 ? routeGeometry : waypoints,
+      loopMode: $('loopMode').value,
+      routing: $('routing').value,
+    },
+    60000,
+  );
+  if (!r.ok) return toast(`儲存失敗：${r.error}`);
+  currentSavedId = r.route.id;
+  toast(`💾 已儲存「${r.route.name}」`);
+  loadSavedRoutes();
+};
+
+$('routesExport').onclick = async () => {
+  const r = await rpc('routesExport', {}, 60000);
+  if (!r.ok) return toast('匯出失敗');
+  if (!r.routes.length) return toast('未有儲存路線');
+  download(`pikmin-routes-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ version: 1, routes: r.routes }), 'application/json');
+};
+$('routesImport').onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    const items = Array.isArray(j) ? j : j.routes;
+    const r = await rpc('routesImport', { routes: items }, 120000);
+    toast(r.ok ? `已匯入 ${r.added} 條路線（重複嘅已略過）` : `匯入失敗：${r.error}`);
+  } catch (err) {
+    toast(`匯入失敗：${err.message}`);
+  }
+};
 
 function onServerRoute(points) {
   serverRouteLine.setLatLngs((points || []).map((p) => [p.lat, p.lng]));

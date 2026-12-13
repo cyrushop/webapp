@@ -7,7 +7,8 @@ import { Engine } from './engine.js';
 import { AdbBridge } from './adb.js';
 import { DeviceLink } from './device.js';
 import { IosBridge } from './ios.js';
-import { findAdb, installAdb, loadHome, resolveIosPython, saveConfig, setupIos } from './setup.js';
+import { dataDir, findAdb, installAdb, loadHome, resolveIosPython, saveConfig, setupIos } from './setup.js';
+import { RouteStore } from './routes-store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(__dirname, '../../web');
@@ -34,6 +35,7 @@ const adb = new AdbBridge({
   reversePort: TRANSPORT === 'adb' ? 0 : PORT,
 });
 const device = new DeviceLink();
+const routes = new RouteStore(dataDir());
 // adb may be installed or moved while the bridge runs (and re-opening the app doesn't restart
 // it), so look for it again whenever the current path isn't usable.
 function refreshAdbPath() {
@@ -245,6 +247,32 @@ const handlers = {
     return { ok: true, home };
   },
   goHome: (d) => engine.teleport({ lat: home.lat, lng: home.lng }, { force: !!d.force }),
+  routesList: () => ({ ok: true, routes: routes.list() }),
+  routeGet: (d) => {
+    const r = routes.get(String(d.id || ''));
+    return r ? { ok: true, route: r } : { ok: false, error: '找不到路線' };
+  },
+  routeSave: (d) => {
+    const r = routes.save(d);
+    if (r.ok) broadcast('routesChanged', {});
+    return r;
+  },
+  routeRename: (d) => {
+    const r = routes.rename(String(d.id || ''), d.name);
+    if (r.ok) broadcast('routesChanged', {});
+    return r;
+  },
+  routeDelete: (d) => {
+    const r = routes.remove(String(d.id || ''));
+    if (r.ok) broadcast('routesChanged', {});
+    return r;
+  },
+  routesExport: () => ({ ok: true, routes: routes.exportAll() }),
+  routesImport: (d) => {
+    const r = routes.importMany(d.routes);
+    if (r.ok) broadcast('routesChanged', {});
+    return r;
+  },
   shutdown: () => {
     setTimeout(shutdown, 300);
     return { ok: true };
